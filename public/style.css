@@ -148,3 +148,28 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .fact.adm b { color: var(--ok); }
 
 .login { max-width: 460px; margin: 24px auto; }
+
+/* janela do número e lista de compradores (painel admin) */
+.panel.dlg { margin: auto; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; color: var(--fg); padding: 20px; border-radius: 14px; }
+.dlg::backdrop { background: rgba(0, 0, 0, .7); }
+.dlg h3 { margin: 0 0 4px; font-size: 22px; }
+.seg { display: flex; gap: 6px; margin-bottom: 14px; }
+.seg label { flex: 1 1 0; cursor: pointer; position: relative; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: block; text-align: center; padding: 11px 6px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; font-size: 14px; background: var(--panel2); }
+.seg input:focus-visible + span { outline: 2px solid var(--pink); outline-offset: 2px; }
+.seg .s-free input:checked + span { background: var(--fg); color: #0a0a0c; border-color: var(--fg); }
+.seg .s-res input:checked + span { background: var(--gold); color: #1a1206; border-color: var(--gold); }
+.seg .s-sold input:checked + span { background: linear-gradient(135deg, var(--red), var(--red2)); color: #fff; border-color: transparent; }
+.dlg .fields input:disabled { opacity: .5; }
+.buyers { list-style: none; margin: 14px 0 0; padding: 0; }
+.buyers li { border-top: 1px solid var(--line); padding: 12px 0; display: grid; gap: 8px; }
+.buyers .who { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+.buyers .who b { font-size: 15px; overflow-wrap: anywhere; }
+.buyers .who span { color: var(--mute); font-variant-numeric: tabular-nums; }
+.buyers .who a { color: var(--pink); }
+.buyers .sum { color: var(--mute); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid transparent; border-radius: 6px; padding: 4px 9px; font-family: var(--display); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; background: linear-gradient(135deg, var(--red), var(--red2)); color: #fff; }
+.chip.res { background: var(--gold); color: #1a1206; }
+.chip.none { background: var(--panel2); border-color: var(--line); color: var(--fg); }
