@@ -35,4 +35,7 @@ npx netlify-cli deploy --prod
 6. Em **Números**: quantidade de números e marcação em lote. Você também pode tocar direto nos números da tabela (cada toque passa por disponível, reservado e vendido).
 7. Clique em **Salvar alterações**.
 
+## Publicar o resultado
+Em `/admin`, abra **Resultado**, informe o número sorteado e clique em **Publicar resultado**. O destaque só aparece no site depois da publicação. Se quiser divulgar o nome do vencedor, preencha o campo opcional; o painel não usa o nome cadastrado na lista de compradores.
+
 Para trocar a senha, altere `ADMIN_PASSWORD` no Netlify e faça um novo deploy.
