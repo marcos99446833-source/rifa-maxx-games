@@ -21,6 +21,7 @@ const json = (data, status = 200) =>
 const hash = (s) => createHash("sha256").update(String(s)).digest();
 const samePassword = (a, b) => timingSafeEqual(hash(a), hash(b));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const raffleStore = () => getStore({ name: "rifa", consistency: "strong" });
 
 function cleanNums(list) {
   if (!Array.isArray(list)) return [];
@@ -45,12 +46,17 @@ function cleanBuyers(obj, taken) {
   return out;
 }
 
-async function winnerResponse(req, store) {
+async function winnerResponse(req) {
   if (req.method === "GET") {
     const { db } = await import("../../db/index.ts");
     const [winner] = await db.select({ number: raffleResult.number, name: raffleResult.name })
       .from(raffleResult).where(eq(raffleResult.id, RESULT_ID));
     return json({ winner: winner || null });
+  }
+  if (req.method === "DELETE") {
+    const { db } = await import("../../db/index.ts");
+    await db.delete(raffleResult).where(eq(raffleResult.id, RESULT_ID));
+    return json({ winner: null });
   }
 
   const text = await req.text();
@@ -58,7 +64,7 @@ async function winnerResponse(req, store) {
   let body;
   try { body = JSON.parse(text); } catch { return json({ error: "JSON inválido" }, 400); }
 
-  const state = await store.get("state", { type: "json" });
+  const state = await raffleStore().get("state", { type: "json" });
   const first = state?.cfg?.start ? 1 : 0;
   const last = first + (state?.cfg?.total ?? 100) - 1;
   const number = body?.number;
@@ -77,13 +83,13 @@ export default async (req) => {
 
   if (req.method === "GET" && path === "/api/winner") return winnerResponse(req);
 
-  const store = getStore({ name: "rifa", consistency: "strong" });
   if (req.method === "GET" && path === "/api/state") {
-    const data = await store.get("state", { type: "json" });
+    const data = await raffleStore().get("state", { type: "json" });
     return json(data || EMPTY);
   }
 
-  const allowed = (req.method === "GET" && path === "/api/buyers") || (req.method === "POST" && path !== "/api/buyers");
+  const allowed = (req.method === "GET" && path === "/api/buyers") || (req.method === "POST" && path !== "/api/buyers") ||
+    (req.method === "DELETE" && path === "/api/winner");
   if (!allowed) return json({ error: "Método não permitido" }, 405);
 
   const secret = (globalThis.Netlify?.env?.get?.("ADMIN_PASSWORD")) ?? process.env.ADMIN_PASSWORD;
@@ -97,8 +103,9 @@ export default async (req) => {
 
   if (path === "/api/login") return json({ ok: true });
 
-  if (path === "/api/winner") return winnerResponse(req, store);
+  if (path === "/api/winner") return winnerResponse(req);
 
+  const store = raffleStore();
   if (path === "/api/buyers") {
     const buyers = await store.get("buyers", { type: "json" });
     return json({ buyers: buyers || {} });
