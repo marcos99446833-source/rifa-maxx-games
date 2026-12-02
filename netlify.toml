@@ -2,6 +2,9 @@
   publish = "public"
   functions = "netlify/functions"
 
+[functions.state]
+  node_bundler = "esbuild"
+
 [[redirects]]
   from = "/admin"
   to = "/admin.html"

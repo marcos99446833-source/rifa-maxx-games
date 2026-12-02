@@ -38,6 +38,10 @@
   var picked = new Set();
   var admin = false, panelOpen = false, tab = 'geral', confirm = '', saving = false;
   var savedBuyers = {}, buyers = {}, buyersOk = false, buyQ = '', dlgN = null;
+  var winner, winnerUnavailable = false, winnerDraft = {}, savingWinner = false, winnerMarkup = '';
+  var winnerSlot = document.createElement('div');
+  winnerSlot.setAttribute('aria-live', 'polite');
+  $('hero').before(winnerSlot);
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function money(v) { try { return new Intl.NumberFormat(cfg.currency === 'USD' ? 'en-US' : (cfg.currency === 'EUR' ? 'pt-PT' : 'pt-BR'), { style: 'currency', currency: cfg.currency }).format(v); } catch (e) { return String(v); } }
@@ -89,6 +93,13 @@
       '<div><a class="btn red big" href="#numeros">' + esc(cfg.t.cta) + '</a></div></div>' +
       (img(cfg.photo) ? '<div class="photo"><img src="' + esc(img(cfg.photo)) + '" alt="Foto do prêmio: ' + esc(cfg.prize || 'prêmio') + '"></div>'
         : '<div class="photo empty">' + (admin ? 'Envie a foto do prêmio no painel, em Aparência' : 'Foto do prêmio em breve') + '</div>');
+  }
+  function renderWinner() {
+    var markup = winner ? '<section class="winner" aria-labelledby="winner-title"><div class="winner-copy">' +
+      '<p class="eyebrow">Resultado da rifa</p><h2 class="h-display" id="winner-title">Número sorteado</h2>' +
+      (winner.name ? '<p class="winner-name">Vencedor: <strong>' + esc(winner.name) + '</strong></p>' : '') +
+      '</div><strong class="winner-number">' + pad(winner.number) + '</strong></section>' : '';
+    if (markup !== winnerMarkup) { winnerMarkup = markup; winnerSlot.innerHTML = markup; }
   }
   function renderFacts() {
     var free = cfg.total - sold.size - res.size;
@@ -174,7 +185,7 @@
       '<button type="button" class="btn red" id="b-save"' + ((c && !saving) ? '' : ' disabled') + '>' + (saving ? 'Salvando...' : 'Salvar alterações') + '</button></span></div>';
   }
   function waNote() { var d = waDigits(); return d ? 'Número válido: as reservas vão para +' + d + '.' : 'Informe um número com 10 a 15 dígitos para ativar o botão.'; }
-  var TABS = [['geral', 'Visão geral'], ['rifa', 'Rifa'], ['numeros', 'Números'], ['compradores', 'Compradores'], ['visual', 'Aparência'], ['textos', 'Textos do site'], ['whats', 'WhatsApp']];
+  var TABS = [['geral', 'Visão geral'], ['rifa', 'Rifa'], ['resultado', 'Resultado'], ['numeros', 'Números'], ['compradores', 'Compradores'], ['visual', 'Aparência'], ['textos', 'Textos do site'], ['whats', 'WhatsApp']];
   function inp(key, label, type, extra, wide) {
     var v = key.indexOf('t.') === 0 ? cfg.t[key.slice(2)] : (key.indexOf('c.') === 0 ? cfg.colors[key.slice(2)] : cfg[key]);
     return '<div' + (wide ? ' class="wide"' : '') + '><label for="k-' + key + '">' + label + '</label><input id="k-' + key + '" data-k="' + key + '" type="' + (type || 'text') + '" value="' + esc(v) + '" ' + (extra || '') + '></div>';
@@ -210,6 +221,16 @@
         [['BRL', 'Real (R$)'], ['USD', 'Dólar (US$)'], ['EUR', 'Euro (€)']].map(function (o) { return '<option value="' + o[0] + '"' + (cfg.currency === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
         inp('draw', 'Data do sorteio', 'date') + inp('organizer', 'Nome do organizador', 'text', 'maxlength="60"') + '</div>';
     }
+    if (tab === 'resultado') {
+      if (winnerUnavailable) return '<p class="note">Não foi possível carregar o resultado. Recarregue a página para tentar de novo.</p>';
+      if (winner === undefined) return '<p class="note" role="status">Carregando resultado…</p>';
+      var disabled = savingWinner ? ' disabled' : '';
+      return '<form id="winner-form" aria-describedby="winner-help"><div class="fields">' +
+        '<div><label for="winner-number">Número sorteado</label><input id="winner-number" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="4" required value="' + esc(winnerDraft.number) + '"' + disabled + '></div>' +
+        '<div><label for="winner-name">Nome do vencedor (opcional)</label><input id="winner-name" type="text" maxlength="80" value="' + esc(winnerDraft.name) + '"' + disabled + '></div></div>' +
+        '<p class="note" id="winner-help">O resultado aparece no site dos clientes após a publicação. Deixe o nome em branco para mostrar apenas o número.</p>' +
+        '<div class="row"><button type="submit" class="btn red"' + disabled + '>' + (savingWinner ? 'Publicando…' : 'Publicar resultado') + '</button></div></form>';
+    }
     if (tab === 'numeros') {
       return '<div class="fields">' + inp('total', 'Quantidade de números (10 a 1000)', 'number', 'min="10" max="1000" step="1"') +
         '<div><label for="k-start">Numeração começa em</label><select id="k-start" data-k="start"><option value="0"' + (cfg.start ? '' : ' selected') + '>0 (00, 01, 02...)</option><option value="1"' + (cfg.start ? ' selected' : '') + '>1 (001, 002...)</option></select></div></div>' +
@@ -231,7 +252,7 @@
       return '<div class="fields"><div class="wide"><label for="buyq">Buscar por nome, celular ou número</label><input id="buyq" type="search" autocomplete="off" value="' + esc(buyQ) + '"></div></div>' +
         '<div class="row"><button type="button" class="btn" id="b-csv">Baixar planilha (CSV)</button><button type="button" class="btn" id="b-copy">Copiar lista</button></div>' +
         '<div id="buylist">' + buyersList() + '</div>' +
-        '<p class="note">Toque em um número da lista para editar o comprador. Essa lista só aparece aqui no painel: os clientes não veem nomes nem celulares.</p>';
+        '<p class="note">Toque em um número da lista para editar o comprador. Esta lista é privada e seus dados não são usados no anúncio do resultado.</p>';
     }
     if (tab === 'visual') {
       var c = cfg.colors;
@@ -378,7 +399,7 @@
     if (aid && $(aid) && aid !== 'f-logo' && aid !== 'f-photo') { var n = $(aid); n.focus(); if (sel) try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
   }
 
-  function renderSite() { applyTheme(); renderTop(); renderHero(); renderFacts(); renderHow(); renderNumbersHead(); renderGrid(); renderFaq(); renderPick(); }
+  function renderSite() { applyTheme(); renderTop(); renderWinner(); renderHero(); renderFacts(); renderHow(); renderNumbersHead(); renderGrid(); renderFaq(); renderPick(); }
   function renderAll() { renderSite(); renderAdminBar(); renderPanel(); }
 
   /* ---------- eventos ---------- */
@@ -401,8 +422,15 @@
     say('');
   }
   document.addEventListener('input', function (e) {
+    if (e.target.id === 'winner-number') { winnerDraft.number = e.target.value; return; }
+    if (e.target.id === 'winner-name') { winnerDraft.name = e.target.value; return; }
     if (e.target.id === 'buyq') { buyQ = e.target.value; var bl = $('buylist'); if (bl) bl.innerHTML = buyersList(); return; }
     if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e);
+  });
+  $('panel').addEventListener('submit', function (e) {
+    if (e.target.id !== 'winner-form') return;
+    e.preventDefault();
+    saveWinner({ number: Number($('winner-number').value), name: $('winner-name').value });
   });
   document.addEventListener('change', function (e) {
     if (e.target.id === 'f-photo' || e.target.id === 'f-logo') { loadImg(e.target); return; }
@@ -499,6 +527,33 @@
     if (!r.ok) throw new Error('http ' + r.status);
     return r.json();
   }
+  function setWinner(data) {
+    winner = data.winner;
+    winnerDraft = winner ? { number: pad(winner.number), name: winner.name } : {};
+    renderWinner();
+  }
+  async function refreshWinner() {
+    try {
+      var r = await fetch('/api/winner', { cache: 'no-store' });
+      if (!r.ok) throw new Error('http ' + r.status);
+      setWinner(await r.json());
+    } catch (e) { winnerUnavailable = true; }
+    if (admin && tab === 'resultado') renderPanel();
+  }
+  async function saveWinner(result) {
+    if (!admin || savingWinner) return;
+    savingWinner = true; renderPanel();
+    say('');
+    try {
+      var r = await fetch('/api/winner', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-password': pw }, body: JSON.stringify(result) });
+      if (r.status === 401) { logout(); say('Sua sessão expirou. Entre de novo.', 'warn'); return; }
+      if (r.status === 400 || r.status === 413) { say((await r.json()).error, 'warn'); return; }
+      if (!r.ok) throw new Error('http ' + r.status);
+      setWinner(await r.json());
+      say('Resultado publicado no site dos clientes.', 'ok');
+    } catch (e) { say('Não foi possível publicar o resultado. Tente de novo.', 'warn'); }
+    finally { savingWinner = false; if (admin && tab === 'resultado') renderPanel(); }
+  }
   async function loadBuyers() {
     try {
       var r = await fetch('/api/buyers', { cache: 'no-store', headers: { 'x-admin-password': pw } });
@@ -554,6 +609,7 @@
     try { loadState(await fetchState()); }
     catch (e) { loadState(null); say('Não foi possível carregar os dados da rifa. Recarregue a página.', 'warn'); }
     renderAll();
+    refreshWinner();
     if (ADMIN_PAGE) {
       var keep = ''; try { keep = sessionStorage.getItem('rifa-pw') || ''; } catch (e) {}
       if (keep) {
@@ -563,6 +619,7 @@
     } else {
       setInterval(async function () {
         if (document.hidden) return;
+        refreshWinner();
         try { loadState(await fetchState()); renderSite(); } catch (e) {}
       }, 20000);
     }

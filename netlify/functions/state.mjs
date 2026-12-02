@@ -5,9 +5,12 @@
 // POST /api/login   -> confere a senha
 import { getStore } from "@netlify/blobs";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { raffleResult } from "../../db/schema.ts";
 
 const MAX_BYTES = 4_500_000;
 const EMPTY = { cfg: {}, sold: [], reserved: [] };
+const RESULT_ID = 1;
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -42,10 +45,39 @@ function cleanBuyers(obj, taken) {
   return out;
 }
 
+async function winnerResponse(req, store) {
+  if (req.method === "GET") {
+    const { db } = await import("../../db/index.ts");
+    const [winner] = await db.select({ number: raffleResult.number, name: raffleResult.name })
+      .from(raffleResult).where(eq(raffleResult.id, RESULT_ID));
+    return json({ winner: winner || null });
+  }
+
+  const text = await req.text();
+  if (text.length > 2048) return json({ error: "Dados do resultado grandes demais." }, 413);
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ error: "JSON inválido" }, 400); }
+
+  const state = await store.get("state", { type: "json" });
+  const first = state?.cfg?.start ? 1 : 0;
+  const last = first + (state?.cfg?.total ?? 100) - 1;
+  const number = body?.number;
+  if (!Number.isInteger(number) || number < first || number > last) {
+    return json({ error: `Informe um número inteiro entre ${first} e ${last}, conforme a numeração publicada.` }, 400);
+  }
+  const name = typeof body.name === "string" ? cleanText(body.name, 80) : "";
+  const { db } = await import("../../db/index.ts");
+  await db.insert(raffleResult).values({ id: RESULT_ID, number, name })
+    .onConflictDoUpdate({ target: raffleResult.id, set: { number, name } });
+  return json({ winner: { number, name } });
+}
+
 export default async (req) => {
-  const store = getStore({ name: "rifa", consistency: "strong" });
   const path = new URL(req.url).pathname;
 
+  if (req.method === "GET" && path === "/api/winner") return winnerResponse(req);
+
+  const store = getStore({ name: "rifa", consistency: "strong" });
   if (req.method === "GET" && path === "/api/state") {
     const data = await store.get("state", { type: "json" });
     return json(data || EMPTY);
@@ -64,6 +96,8 @@ export default async (req) => {
   }
 
   if (path === "/api/login") return json({ ok: true });
+
+  if (path === "/api/winner") return winnerResponse(req, store);
 
   if (path === "/api/buyers") {
     const buyers = await store.get("buyers", { type: "json" });
@@ -92,4 +126,4 @@ export default async (req) => {
   return json({ ok: true, updatedAt: state.updatedAt });
 };
 
-export const config = { path: ["/api/state", "/api/login", "/api/buyers"] };
+export const config = { path: ["/api/state", "/api/login", "/api/buyers", "/api/winner"] };
