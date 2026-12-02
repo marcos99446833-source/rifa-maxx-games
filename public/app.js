@@ -37,6 +37,7 @@
   var sold = new Set(savedSold), res = new Set(savedRes);
   var picked = new Set();
   var admin = false, panelOpen = false, tab = 'geral', confirm = '', saving = false;
+  var savedBuyers = {}, buyers = {}, buyersOk = false, buyQ = '', dlgN = null;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function money(v) { try { return new Intl.NumberFormat(cfg.currency === 'USD' ? 'en-US' : (cfg.currency === 'EUR' ? 'pt-PT' : 'pt-BR'), { style: 'currency', currency: cfg.currency }).format(v); } catch (e) { return String(v); } }
@@ -46,7 +47,14 @@
   function inRange(n) { return n >= first() && n <= last(); }
   function drawText() { if (!cfg.draw) return 'A definir'; var p = cfg.draw.split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : cfg.draw; }
   function setDiff(a, b) { var c = 0; a.forEach(function (n) { if (!b.has(n)) c++; }); return c; }
-  function changes() { return setDiff(sold, savedSold) + setDiff(savedSold, sold) + setDiff(res, savedRes) + setDiff(savedRes, res) + (JSON.stringify(cfg) !== savedCfg ? 1 : 0); }
+  function bkey(b) { return b ? (b.name || '') + '|' + (b.phone || '') : ''; }
+  function buyerDirty(n) { return bkey(buyers[n]) !== bkey(savedBuyers[n]); }
+  function buyerDiff() { var c = 0, seen = {}; Object.keys(buyers).concat(Object.keys(savedBuyers)).forEach(function (k) { if (!seen[k]) { seen[k] = 1; if (buyerDirty(k)) c++; } }); return c; }
+  function cloneBuyers(b) { var o = {}; Object.keys(b || {}).forEach(function (k) { var v = b[k]; if (v && (v.name || v.phone)) o[k] = { name: String(v.name || ''), phone: String(v.phone || '') }; }); return o; }
+  function pruneBuyers() { Object.keys(buyers).forEach(function (k) { var n = +k; if (!(sold.has(n) || res.has(n))) delete buyers[k]; }); }
+  function setBuyer(n, name, phone) { name = String(name || '').trim().slice(0, 80); phone = String(phone || '').trim().slice(0, 30); if (name || phone) buyers[n] = { name: name, phone: phone }; else delete buyers[n]; }
+  function phoneDigits(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length >= 10 && d.length <= 11) d = '55' + d; return d.length >= 12 && d.length <= 15 ? d : ''; }
+  function changes() { return setDiff(sold, savedSold) + setDiff(savedSold, sold) + setDiff(res, savedRes) + setDiff(savedRes, res) + buyerDiff() + (JSON.stringify(cfg) !== savedCfg ? 1 : 0); }
   function say(text, kind) { var m = $('msg'); m.textContent = text || ''; m.className = 'msg' + (kind ? ' ' + kind : ''); }
   function waDigits() { var d = String(cfg.whats || '').replace(/\D/g, ''); if (d.length >= 10 && d.length <= 11 && cfg.currency === 'BRL') d = '55' + d; return d.length >= 10 && d.length <= 15 ? d : ''; }
 
@@ -99,13 +107,13 @@
     $('numtitle').textContent = cfg.t.numTitle;
     $('numhead').textContent = money(cfg.price) + ' por número.';
     $('howto').textContent = admin
-      ? 'Modo administrador: toque em um número para mudar a situação (disponível, reservado, vendido e de novo disponível). Depois clique em Salvar alterações.'
+      ? 'Modo administrador: toque em um número para escolher a situação (disponível, reservado ou vendido) e anotar o nome e o celular do comprador. Depois clique em Salvar alterações.'
       : 'Toque nos números livres para escolher quantos quiser e envie o pedido pelo WhatsApp. A venda só vale depois que o organizador confirmar.';
     $('legend').innerHTML = '<span><i></i>Disponível</span><span><i class="r"></i>Reservado</span><span><i class="s"></i>Vendido</span>' + (admin ? '' : '<span><i class="p"></i>Escolhido por você</span>');
   }
   function status(i) { return sold.has(i) ? 'vendido' : (res.has(i) ? 'reservado' : 'disponível'); }
   function cellClass(i) {
-    var d = admin && (sold.has(i) !== savedSold.has(i) || res.has(i) !== savedRes.has(i));
+    var d = admin && (sold.has(i) !== savedSold.has(i) || res.has(i) !== savedRes.has(i) || buyerDirty(i));
     return 'n' + (sold.has(i) ? ' sold' : (res.has(i) ? ' res' : '')) + (picked.has(i) ? ' pick' : '') + (d ? ' dirty' : '');
   }
   function cellAttrs(b, i) {
@@ -113,14 +121,17 @@
     b.className = cellClass(i);
     b.setAttribute('aria-pressed', admin ? String(taken) : String(picked.has(i)));
     if (!admin && taken) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
-    b.setAttribute('aria-label', 'Número ' + pad(i) + ', ' + status(i));
+    b.setAttribute('aria-label', cellLabel(i));
+    if (admin && buyers[i]) b.title = buyerText(buyers[i]); else b.removeAttribute('title');
   }
+  function buyerText(b) { return [b.name, b.phone].filter(Boolean).join(' · '); }
+  function cellLabel(i) { return 'Número ' + pad(i) + ', ' + status(i) + (admin && buyers[i] ? ', ' + buyerText(buyers[i]) : ''); }
   function renderGrid() {
     var h = '';
     for (var i = first(); i <= last(); i++) {
       var taken = sold.has(i) || res.has(i);
       h += '<button type="button" class="' + cellClass(i) + '" data-n="' + i + '" aria-pressed="' + (admin ? taken : picked.has(i)) + '"' +
-        ((!admin && taken) ? ' aria-disabled="true"' : '') + ' aria-label="Número ' + pad(i) + ', ' + status(i) + '">' + pad(i) + '</button>';
+        ((!admin && taken) ? ' aria-disabled="true"' : '') + ' aria-label="' + esc(cellLabel(i)) + '"' + (admin && buyers[i] ? ' title="' + esc(buyerText(buyers[i])) + '"' : '') + '>' + pad(i) + '</button>';
     }
     $('grid').innerHTML = h;
   }
@@ -163,7 +174,7 @@
       '<button type="button" class="btn red" id="b-save"' + ((c && !saving) ? '' : ' disabled') + '>' + (saving ? 'Salvando...' : 'Salvar alterações') + '</button></span></div>';
   }
   function waNote() { var d = waDigits(); return d ? 'Número válido: as reservas vão para +' + d + '.' : 'Informe um número com 10 a 15 dígitos para ativar o botão.'; }
-  var TABS = [['geral', 'Visão geral'], ['rifa', 'Rifa'], ['numeros', 'Números'], ['visual', 'Aparência'], ['textos', 'Textos do site'], ['whats', 'WhatsApp']];
+  var TABS = [['geral', 'Visão geral'], ['rifa', 'Rifa'], ['numeros', 'Números'], ['compradores', 'Compradores'], ['visual', 'Aparência'], ['textos', 'Textos do site'], ['whats', 'WhatsApp']];
   function inp(key, label, type, extra, wide) {
     var v = key.indexOf('t.') === 0 ? cfg.t[key.slice(2)] : (key.indexOf('c.') === 0 ? cfg.colors[key.slice(2)] : cfg[key]);
     return '<div' + (wide ? ' class="wide"' : '') + '><label for="k-' + key + '">' + label + '</label><input id="k-' + key + '" data-k="' + key + '" type="' + (type || 'text') + '" value="' + esc(v) + '" ' + (extra || '') + '></div>';
@@ -183,7 +194,8 @@
         '<div class="fact"><span>Disponíveis</span><b>' + free + '</b></div>' +
         '<div class="fact"><span>Arrecadado</span><b>' + money(sold.size * cfg.price) + '</b></div>' +
         '<div class="fact"><span>A receber (reservas)</span><b>' + money(res.size * cfg.price) + '</b></div>' +
-        '<div class="fact"><span>Total possível</span><b>' + money(cfg.total * cfg.price) + '</b></div></div>' +
+        '<div class="fact"><span>Total possível</span><b>' + money(cfg.total * cfg.price) + '</b></div>' +
+        '<div class="fact"><span>Compradores</span><b>' + groupBuyers().length + '</b></div></div>' +
         '<h4>Antes de divulgar</h4><ul class="check">' +
         '<li><span>Nome do prêmio preenchido</span>' + pill(!!cfg.prize) + '</li>' +
         '<li><span>Foto do prêmio enviada</span>' + pill(!!cfg.photo) + '</li>' +
@@ -201,7 +213,9 @@
     if (tab === 'numeros') {
       return '<div class="fields">' + inp('total', 'Quantidade de números (10 a 1000)', 'number', 'min="10" max="1000" step="1"') +
         '<div><label for="k-start">Numeração começa em</label><select id="k-start" data-k="start"><option value="0"' + (cfg.start ? '' : ' selected') + '>0 (00, 01, 02...)</option><option value="1"' + (cfg.start ? ' selected' : '') + '>1 (001, 002...)</option></select></div></div>' +
-        '<h4>Marcar vários de uma vez</h4><div class="fields"><div class="wide"><label for="bulk">Números (ex.: 3, 7, 10-20)</label><input id="bulk" type="text" inputmode="numeric" placeholder="3, 7, 10-20"></div></div>' +
+        '<h4>Marcar vários de uma vez</h4><div class="fields"><div class="wide"><label for="bulk">Números (ex.: 3, 7, 10-20)</label><input id="bulk" type="text" inputmode="numeric" placeholder="3, 7, 10-20"></div>' +
+        '<div><label for="bulk-name">Nome do comprador (opcional)</label><input id="bulk-name" type="text" maxlength="80" autocomplete="off"></div>' +
+        '<div><label for="bulk-phone">Celular do comprador (opcional)</label><input id="bulk-phone" type="tel" inputmode="tel" maxlength="30" autocomplete="off" placeholder="(11) 91234-5678"></div></div>' +
         '<div class="row"><button type="button" class="btn red" data-bulk="sold">Marcar como vendidos</button><button type="button" class="btn" data-bulk="res">Marcar como reservados</button><button type="button" class="btn" data-bulk="free">Liberar</button></div>' +
         '<h4>Ações gerais</h4><div class="row">' +
         (confirm === 'resfree' ? '<span>Liberar todas as reservas?</span><button type="button" class="btn" data-yes="resfree">Sim</button><button type="button" class="btn" data-yes="">Cancelar</button>'
@@ -211,6 +225,13 @@
         (confirm === 'reset' ? '<span>Zerar todos os números?</span><button type="button" class="btn" data-yes="reset">Sim, zerar</button><button type="button" class="btn" data-yes="">Cancelar</button>'
           : '<button type="button" class="btn" data-ask="reset">Zerar tudo</button>') +
         '</div><p class="note">Você também pode tocar direto nos números da tabela abaixo para mudar a situação de cada um.</p>';
+    }
+    if (tab === 'compradores') {
+      if (!buyersOk) return '<p class="note">Não foi possível carregar a lista de compradores. Recarregue a página para tentar de novo.</p>';
+      return '<div class="fields"><div class="wide"><label for="buyq">Buscar por nome, celular ou número</label><input id="buyq" type="search" autocomplete="off" value="' + esc(buyQ) + '"></div></div>' +
+        '<div class="row"><button type="button" class="btn" id="b-csv">Baixar planilha (CSV)</button><button type="button" class="btn" id="b-copy">Copiar lista</button></div>' +
+        '<div id="buylist">' + buyersList() + '</div>' +
+        '<p class="note">Toque em um número da lista para editar o comprador. Essa lista só aparece aqui no painel: os clientes não veem nomes nem celulares.</p>';
     }
     if (tab === 'visual') {
       var c = cfg.colors;
@@ -248,6 +269,104 @@
     }
     return '';
   }
+  function groupBuyers() {
+    var map = {}, out = [];
+    Object.keys(buyers).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      if (!(sold.has(n) || res.has(n))) return;
+      var b = buyers[n], d = String(b.phone || '').replace(/\D/g, ''), k = d ? 'p' + d : 'n' + String(b.name || '').trim().toLowerCase();
+      if (!map[k]) { map[k] = { name: b.name, phone: b.phone, nums: [], sold: 0, res: 0 }; out.push(map[k]); }
+      var g = map[k]; if (!g.name && b.name) g.name = b.name; if (!g.phone && b.phone) g.phone = b.phone;
+      g.nums.push(n); if (sold.has(n)) g.sold++; else g.res++;
+    });
+    return out.sort(function (a, b) { return String(a.name || '~').localeCompare(String(b.name || '~'), 'pt-BR'); });
+  }
+  function chip(n) { return '<button type="button" class="chip' + (sold.has(n) ? '' : (res.has(n) ? ' res' : ' none')) + '" data-edit="' + n + '" aria-label="Editar número ' + pad(n) + ', ' + status(n) + '">' + pad(n) + '</button>'; }
+  function buyersList() {
+    var q = buyQ.trim().toLowerCase(), qd = q.replace(/\D/g, '');
+    var groups = groupBuyers().filter(function (g) {
+      if (!q) return true;
+      return String(g.name || '').toLowerCase().indexOf(q) >= 0 || (qd && String(g.phone || '').replace(/\D/g, '').indexOf(qd) >= 0) ||
+        g.nums.some(function (n) { return pad(n) === q || String(n) === q; });
+    });
+    var missing = Array.from(sold).filter(function (n) { return !buyers[n]; }).sort(function (a, b) { return a - b; });
+    var h = '';
+    if (!groups.length) h += '<p class="note">' + (q ? 'Nenhum comprador encontrado.' : 'Nenhum comprador anotado ainda. Toque em um número da tabela e marque como vendido para preencher nome e celular.') + '</p>';
+    else h += '<ul class="buyers">' + groups.map(function (g) {
+      var wa = phoneDigits(g.phone);
+      return '<li><div class="who"><b>' + esc(g.name || 'Sem nome') + '</b><span>' +
+        (g.phone ? (wa ? '<a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + esc(g.phone) + '</a>' : esc(g.phone)) : 'Sem celular') + '</span></div>' +
+        '<div class="chips">' + g.nums.map(chip).join('') + '</div>' +
+        '<div class="sum">' + (g.sold ? g.sold + (g.sold === 1 ? ' vendido' : ' vendidos') + ' (' + money(g.sold * cfg.price) + ')' : '') +
+        (g.sold && g.res ? ' · ' : '') + (g.res ? g.res + (g.res === 1 ? ' reservado' : ' reservados') + ' (' + money(g.res * cfg.price) + ' a receber)' : '') + '</div></li>';
+    }).join('') + '</ul>';
+    if (missing.length && !q) h += '<h4>Vendidos sem comprador anotado</h4><div class="chips">' + missing.map(chip).join('') + '</div>';
+    return h;
+  }
+  function buyerRows() {
+    var rows = [['Número', 'Situação', 'Nome', 'Celular', 'Valor']];
+    Array.from(sold).concat(Array.from(res)).sort(function (a, b) { return a - b; }).forEach(function (n) {
+      var b = buyers[n] || {}; rows.push([pad(n), sold.has(n) ? 'Vendido' : 'Reservado', b.name || '', b.phone || '', money(cfg.price)]);
+    });
+    return rows;
+  }
+  function downloadCsv() {
+    var csv = buyerRows().map(function (r) { return r.map(function (c) { c = String(c); if (/^[=+\-@]/.test(c)) c = "'" + c; return '"' + c.replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
+    var url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    var a = document.createElement('a'); a.href = url; a.download = 'compradores-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  async function copyList() {
+    var text = groupBuyers().map(function (g) { return (g.name || 'Sem nome') + (g.phone ? ' (' + g.phone + ')' : '') + ': ' + g.nums.map(pad).join(', '); }).join('\n');
+    if (!text) { say('Ainda não há compradores para copiar.', 'warn'); return; }
+    try { await navigator.clipboard.writeText(text); say('Lista copiada.', 'ok'); } catch (e) { say('Não foi possível copiar. Use o botão de planilha.', 'warn'); }
+  }
+
+  /* ---------- janela do número (admin) ---------- */
+  function openNum(i) {
+    var d = $('numdlg'); if (!d) return;
+    dlgN = i;
+    var st = sold.has(i) ? 'sold' : (res.has(i) ? 'res' : 'sold'), b = buyers[i] || {};
+    d.innerHTML = '<form method="dialog" id="numform"><h3>Número ' + pad(i) + '</h3>' +
+      '<p class="note" style="margin:0 0 12px">Agora: ' + status(i) + '</p>' +
+      '<div class="seg" role="radiogroup" aria-label="Situação">' +
+      [['free', 'Disponível'], ['res', 'Reservado'], ['sold', 'Vendido']].map(function (o) {
+        return '<label class="s-' + o[0] + '"><input type="radio" name="st" value="' + o[0] + '"' + (o[0] === st ? ' checked' : '') + '><span>' + o[1] + '</span></label>';
+      }).join('') + '</div>' +
+      '<div class="fields" id="dlg-fields"><div class="wide"><label for="dlg-name">Nome do comprador</label><input id="dlg-name" type="text" maxlength="80" autocomplete="off" value="' + esc(b.name) + '"></div>' +
+      '<div class="wide"><label for="dlg-phone">Celular / WhatsApp</label><input id="dlg-phone" type="tel" inputmode="tel" maxlength="30" autocomplete="off" placeholder="(11) 91234-5678" value="' + esc(b.phone) + '"></div></div>' +
+      (buyersOk ? '' : '<p class="note">A lista de compradores não carregou. Recarregue a página para anotar nome e celular.</p>') +
+      '<div class="row"><button type="submit" class="btn red">Confirmar</button><button type="button" class="btn" id="dlg-cancel">Cancelar</button></div></form>';
+    syncDlg();
+    d.showModal();
+    var f = st === 'free' ? null : $('dlg-name'); if (f && !f.disabled) f.focus();
+  }
+  function dlgStatus() { var c = document.querySelector('#numform input[name="st"]:checked'); return c ? c.value : 'free'; }
+  function syncDlg() {
+    var off = dlgStatus() === 'free' || !buyersOk, f = $('dlg-fields');
+    if (f) { f.hidden = dlgStatus() === 'free'; f.querySelectorAll('input').forEach(function (x) { x.disabled = off; }); }
+  }
+  function applyDlg() {
+    var i = dlgN; if (i == null) return;
+    var st = dlgStatus();
+    sold.delete(i); res.delete(i);
+    if (st === 'sold') sold.add(i); else if (st === 'res') res.add(i);
+    if (buyersOk) { if (st === 'free') delete buyers[i]; else setBuyer(i, $('dlg-name').value, $('dlg-phone').value); }
+    $('numdlg').close();
+    var b = document.querySelector('#grid .n[data-n="' + i + '"]'); if (b) cellAttrs(b, i);
+    renderHero(); renderFacts(); renderAdminBar(); if (tab === 'geral' || tab === 'compradores') renderPanel();
+    say('Número ' + pad(i) + ' atualizado. Salve para publicar.', 'ok');
+  }
+  (function () {
+    var d = $('numdlg'); if (!d) return;
+    d.addEventListener('change', function (e) { if (e.target.name === 'st') syncDlg(); });
+    d.addEventListener('submit', function (e) { e.preventDefault(); applyDlg(); });
+    d.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('#dlg-cancel')) { d.close(); return; }
+      if (e.target === d) { var r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); }
+    });
+    d.addEventListener('close', function () { var i = dlgN; dlgN = null; var b = i != null && document.querySelector('#grid .n[data-n="' + i + '"]'); if (b) b.focus(); });
+  })();
+
   function renderPanel() {
     var el = $('panel');
     if (!admin || !panelOpen) { el.innerHTML = ''; return; }
@@ -276,12 +395,15 @@
     if (k === 'start') v = v === '1' ? 1 : 0;
     if (k === 'name') v = v.slice(0, 60);
     setKey(k, v);
-    if (k === 'total' || k === 'start') { [sold, res].forEach(function (s) { Array.from(s).forEach(function (n) { if (!inRange(n)) s.delete(n); }); }); picked.clear(); }
+    if (k === 'total' || k === 'start') { [sold, res].forEach(function (s) { Array.from(s).forEach(function (n) { if (!inRange(n)) s.delete(n); }); }); pruneBuyers(); picked.clear(); }
     renderSite(); renderAdminBar();
     if (el.type === 'checkbox' || el.tagName === 'SELECT') renderPanel();
     say('');
   }
-  document.addEventListener('input', function (e) { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e); });
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'buyq') { buyQ = e.target.value; var bl = $('buylist'); if (bl) bl.innerHTML = buyersList(); return; }
+    if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e);
+  });
   document.addEventListener('change', function (e) {
     if (e.target.id === 'f-photo' || e.target.id === 'f-logo') { loadImg(e.target); return; }
     onField(e);
@@ -319,8 +441,7 @@
     var b = e.target.closest('.n'); if (!b) return;
     var i = +b.dataset.n;
     if (admin) {
-      if (sold.has(i)) sold.delete(i); else if (res.has(i)) { res.delete(i); sold.add(i); } else res.add(i);
-      cellAttrs(b, i); renderHero(); renderFacts(); renderAdminBar(); if (tab === 'geral') renderPanel(); say('');
+      openNum(i);
     } else {
       if (sold.has(i) || res.has(i)) return;
       if (picked.has(i)) picked.delete(i); else picked.add(i);
@@ -332,10 +453,14 @@
     var t = e.target.closest('button'); if (!t) return;
     var ds = t.dataset;
     if (t.id === 'b-logout') { logout(); return; }
+    if (t.closest('#numdlg')) return;
+    if (ds.edit != null) { openNum(+ds.edit); return; }
+    if (t.id === 'b-csv') { downloadCsv(); return; }
+    if (t.id === 'b-copy') { copyList(); return; }
     if (t.id === 'b-clear') { picked.clear(); renderGrid(); renderPick(); }
     else if (t.id === 'b-panel') { panelOpen = !panelOpen; confirm = ''; renderAdminBar(); renderPanel(); }
     else if (ds.tab) { tab = ds.tab; confirm = ''; renderPanel(); var b = document.querySelector('[data-tab="' + tab + '"]'); if (b) b.focus(); }
-    else if (t.id === 'b-discard') { sold = new Set(savedSold); res = new Set(savedRes); cfg = merge(DEF, JSON.parse(savedCfg)); confirm = ''; say(''); renderAll(); }
+    else if (t.id === 'b-discard') { sold = new Set(savedSold); res = new Set(savedRes); buyers = cloneBuyers(savedBuyers); cfg = merge(DEF, JSON.parse(savedCfg)); confirm = ''; say(''); renderAll(); }
     else if (t.id === 'b-save') { save(); }
     else if (ds.preset) { var p = PRESETS.filter(function (x) { return x.id === ds.preset; })[0]; if (p) { cfg.colors = { bg: p.bg, panel: p.panel, fg: p.fg, accent: p.accent, accent2: p.accent2, gold: p.gold }; renderSite(); renderAdminBar(); renderPanel(); } }
     else if (t.id === 'b-logo-x') { cfg.logo = ''; renderSite(); renderAdminBar(); renderPanel(); }
@@ -343,14 +468,18 @@
     else if (ds.bulk) {
       var list = parseList($('bulk').value);
       if (!list.length) { say('Digite números válidos entre ' + pad(first()) + ' e ' + pad(last()) + '.', 'warn'); return; }
-      list.forEach(function (n) { sold.delete(n); res.delete(n); if (ds.bulk === 'sold') sold.add(n); else if (ds.bulk === 'res') res.add(n); });
+      var bn = ($('bulk-name') || {}).value || '', bp = ($('bulk-phone') || {}).value || '';
+      list.forEach(function (n) {
+        sold.delete(n); res.delete(n); if (ds.bulk === 'sold') sold.add(n); else if (ds.bulk === 'res') res.add(n);
+        if (ds.bulk === 'free') delete buyers[n]; else if (buyersOk && (bn.trim() || bp.trim())) setBuyer(n, bn, bp);
+      });
       renderSite(); renderAdminBar(); say(list.length + (list.length === 1 ? ' número atualizado.' : ' números atualizados.') + ' Salve para publicar.', 'ok');
     }
     else if (ds.ask) { confirm = ds.ask; renderPanel(); }
     else if (ds.yes != null) {
-      if (ds.yes === 'resfree') res.clear();
+      if (ds.yes === 'resfree') { res.clear(); pruneBuyers(); }
       else if (ds.yes === 'ressold') { res.forEach(function (n) { sold.add(n); }); res.clear(); }
-      else if (ds.yes === 'reset') { sold.clear(); res.clear(); }
+      else if (ds.yes === 'reset') { sold.clear(); res.clear(); buyers = {}; }
       var did = ds.yes; confirm = ''; renderSite(); renderAdminBar(); renderPanel();
       if (did) say('Pronto. Salve para publicar.', 'ok');
     }
@@ -370,6 +499,15 @@
     if (!r.ok) throw new Error('http ' + r.status);
     return r.json();
   }
+  async function loadBuyers() {
+    try {
+      var r = await fetch('/api/buyers', { cache: 'no-store', headers: { 'x-admin-password': pw } });
+      if (!r.ok) throw new Error('http ' + r.status);
+      var d = await r.json();
+      savedBuyers = cloneBuyers(d && d.buyers); buyers = cloneBuyers(savedBuyers); buyersOk = true;
+    } catch (e) { savedBuyers = {}; buyers = {}; buyersOk = false; }
+  }
+  function buyersWarn() { if (!buyersOk) say('Não foi possível carregar a lista de compradores. Recarregue a página antes de anotar compradores.', 'warn'); }
   function renderLogin() {
     var el = $('panel');
     el.innerHTML = '<form class="panel login" id="loginform"><h3>Painel admin</h3>' +
@@ -384,25 +522,29 @@
         var r = await fetch('/api/login', { method: 'POST', headers: { 'x-admin-password': v } });
         if (r.ok) {
           pw = v; try { sessionStorage.setItem('rifa-pw', v); } catch (err) {}
-          admin = true; panelOpen = true; loginMsg = ''; renderAll();
+          await loadBuyers();
+          admin = true; panelOpen = true; loginMsg = ''; renderAll(); buyersWarn();
         } else { loginMsg = r.status === 401 ? 'Senha incorreta.' : 'O servidor não respondeu (' + r.status + '). Confira se ADMIN_PASSWORD está configurada no Netlify.'; renderLogin(); }
       } catch (err) { loginMsg = 'Sem conexão com o servidor.'; renderLogin(); }
     });
     var p = $('pw'); if (p) p.focus();
   }
-  function logout() { pw = ''; try { sessionStorage.removeItem('rifa-pw'); } catch (e) {} admin = false; panelOpen = false; renderAll(); renderLogin(); }
+  function logout() { pw = ''; try { sessionStorage.removeItem('rifa-pw'); } catch (e) {} buyers = {}; savedBuyers = {}; buyersOk = false; buyQ = ''; var d = $('numdlg'); if (d && d.open) d.close(); admin = false; panelOpen = false; renderAll(); renderLogin(); }
 
   async function save() {
     if (saving) return;
     saving = true; renderAdminBar();
     try {
       var srt = function (a, b) { return a - b; };
-      var body = JSON.stringify({ cfg: cfg, sold: Array.from(sold).sort(srt), reserved: Array.from(res).sort(srt) });
+      pruneBuyers();
+      var payload = { cfg: cfg, sold: Array.from(sold).sort(srt), reserved: Array.from(res).sort(srt) };
+      if (buyersOk) payload.buyers = buyers;
+      var body = JSON.stringify(payload);
       var r = await fetch('/api/state', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-password': pw }, body: body });
       if (r.status === 401) { say('Sua sessão expirou. Entre de novo.', 'warn'); logout(); return; }
       if (r.status === 413) { say('Ficou grande demais para salvar. Use uma foto ou logo menor.', 'warn'); return; }
       if (!r.ok) throw new Error('http ' + r.status);
-      savedCfg = JSON.stringify(cfg); savedSold = new Set(sold); savedRes = new Set(res);
+      savedCfg = JSON.stringify(cfg); savedSold = new Set(sold); savedRes = new Set(res); if (buyersOk) savedBuyers = cloneBuyers(buyers);
       renderAll(); say('Salvo! O site dos clientes já está atualizado.', 'ok');
     } catch (e) { say('Não foi possível salvar. Confira a internet e tente de novo.', 'warn'); }
     finally { saving = false; renderAdminBar(); }
@@ -415,7 +557,7 @@
     if (ADMIN_PAGE) {
       var keep = ''; try { keep = sessionStorage.getItem('rifa-pw') || ''; } catch (e) {}
       if (keep) {
-        try { var r = await fetch('/api/login', { method: 'POST', headers: { 'x-admin-password': keep } }); if (r.ok) { pw = keep; admin = true; panelOpen = true; renderAll(); return; } } catch (e) {}
+        try { var r = await fetch('/api/login', { method: 'POST', headers: { 'x-admin-password': keep } }); if (r.ok) { pw = keep; await loadBuyers(); admin = true; panelOpen = true; renderAll(); buyersWarn(); return; } } catch (e) {}
       }
       renderLogin();
     } else {
