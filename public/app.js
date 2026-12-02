@@ -38,7 +38,7 @@
   var picked = new Set();
   var admin = false, panelOpen = false, tab = 'geral', confirm = '', saving = false;
   var savedBuyers = {}, buyers = {}, buyersOk = false, buyQ = '', dlgN = null;
-  var winner, winnerUnavailable = false, winnerDraft = {}, savingWinner = false, winnerMarkup = '';
+  var winner, winnerUnavailable = false, winnerDraft = {}, winnerAction = '', winnerMarkup = '';
   var winnerSlot = document.createElement('div');
   winnerSlot.setAttribute('aria-live', 'polite');
   $('hero').before(winnerSlot);
@@ -224,12 +224,13 @@
     if (tab === 'resultado') {
       if (winnerUnavailable) return '<p class="note">Não foi possível carregar o resultado. Recarregue a página para tentar de novo.</p>';
       if (winner === undefined) return '<p class="note" role="status">Carregando resultado…</p>';
-      var disabled = savingWinner ? ' disabled' : '';
+      var disabled = winnerAction ? ' disabled' : '';
       return '<form id="winner-form" aria-describedby="winner-help"><div class="fields">' +
         '<div><label for="winner-number">Número sorteado</label><input id="winner-number" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="4" required value="' + esc(winnerDraft.number) + '"' + disabled + '></div>' +
         '<div><label for="winner-name">Nome do vencedor (opcional)</label><input id="winner-name" type="text" maxlength="80" value="' + esc(winnerDraft.name) + '"' + disabled + '></div></div>' +
         '<p class="note" id="winner-help">O resultado aparece no site dos clientes após a publicação. Deixe o nome em branco para mostrar apenas o número.</p>' +
-        '<div class="row"><button type="submit" class="btn red"' + disabled + '>' + (savingWinner ? 'Publicando…' : 'Publicar resultado') + '</button></div></form>';
+        '<div class="row"><button type="submit" class="btn red"' + disabled + '>' + (winnerAction === 'POST' ? 'Publicando…' : 'Publicar resultado') + '</button>' +
+        (winner ? '<button type="button" class="btn" id="b-clear-winner"' + disabled + '>' + (winnerAction === 'DELETE' ? 'Limpando…' : 'Limpar resultado') + '</button>' : '') + '</div></form>';
     }
     if (tab === 'numeros') {
       return '<div class="fields">' + inp('total', 'Quantidade de números (10 a 1000)', 'number', 'min="10" max="1000" step="1"') +
@@ -481,6 +482,10 @@
     var t = e.target.closest('button'); if (!t) return;
     var ds = t.dataset;
     if (t.id === 'b-logout') { logout(); return; }
+    if (t.id === 'b-clear-winner') {
+      if (admin && winner && !winnerAction && window.confirm('Apagar o número e o nome do vencedor e remover o destaque do site público?')) saveWinner(null);
+      return;
+    }
     if (t.closest('#numdlg')) return;
     if (ds.edit != null) { openNum(+ds.edit); return; }
     if (t.id === 'b-csv') { downloadCsv(); return; }
@@ -541,18 +546,21 @@
     if (admin && tab === 'resultado') renderPanel();
   }
   async function saveWinner(result) {
-    if (!admin || savingWinner) return;
-    savingWinner = true; renderPanel();
+    if (!admin || winnerAction) return;
+    var clearing = result === null;
+    winnerAction = clearing ? 'DELETE' : 'POST'; renderPanel();
     say('');
     try {
-      var r = await fetch('/api/winner', { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-password': pw }, body: JSON.stringify(result) });
+      var request = { method: winnerAction, headers: { 'x-admin-password': pw } };
+      if (!clearing) { request.headers['content-type'] = 'application/json'; request.body = JSON.stringify(result); }
+      var r = await fetch('/api/winner', request);
       if (r.status === 401) { logout(); say('Sua sessão expirou. Entre de novo.', 'warn'); return; }
       if (r.status === 400 || r.status === 413) { say((await r.json()).error, 'warn'); return; }
       if (!r.ok) throw new Error('http ' + r.status);
       setWinner(await r.json());
-      say('Resultado publicado no site dos clientes.', 'ok');
-    } catch (e) { say('Não foi possível publicar o resultado. Tente de novo.', 'warn'); }
-    finally { savingWinner = false; if (admin && tab === 'resultado') renderPanel(); }
+      say(clearing ? 'Resultado limpo. O destaque foi removido do site público.' : 'Resultado publicado no site dos clientes.', 'ok');
+    } catch (e) { say(clearing ? 'Não foi possível limpar o resultado. Tente de novo.' : 'Não foi possível publicar o resultado. Tente de novo.', 'warn'); }
+    finally { winnerAction = ''; if (admin && tab === 'resultado') renderPanel(); }
   }
   async function loadBuyers() {
     try {

@@ -38,4 +38,6 @@ npx netlify-cli deploy --prod
 ## Publicar o resultado
 Em `/admin`, abra **Resultado**, informe o número sorteado e clique em **Publicar resultado**. O destaque só aparece no site depois da publicação. Se quiser divulgar o nome do vencedor, preencha o campo opcional; o painel não usa o nome cadastrado na lista de compradores.
 
+Para apagar o número e o nome do vencedor e retirar o destaque do site público, clique em **Limpar resultado** e confirme. A remoção não altera vendas, reservas nem compradores.
+
 Para trocar a senha, altere `ADMIN_PASSWORD` no Netlify e faça um novo deploy.
